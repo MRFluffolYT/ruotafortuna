@@ -220,7 +220,7 @@
 
         <div class="control-panel">
             <label for="namesInput">Lista Partecipanti</label>
-            <textarea id="namesInput" placeholder="Inserisci i nomi (es. Flavio1, Giuseppe2)..."></textarea>
+            <textarea id="namesInput" placeholder="Scrivi i nomi... Premi Invio più volte di fila su un nome per deciderne l'ordine segreto."></textarea>
             <button id="spinBtn">GIRA LA RUOTA</button>
         </div>
     </div>
@@ -247,23 +247,36 @@
         let isSpinning = false;
 
         const colors = ['#1abc9c', '#3498db', '#9b59b6', '#f1c40f', '#e67e22', '#e74c3c', '#e84393', '#6c5ce7'];
+        const INVIS_CHAR = '\u200C'; // Carattere invisibile super stabile su mobile
 
-        // Caratteri Invisibili (Zero-Width)
-        const numToZw = {'0': '\u200B', '1': '\u200C', '2': '\u200D', '3': '\u200E', '4': '\u200F', '5': '\u202A', '6': '\u202B', '7': '\u202C', '8': '\u202D', '9': '\u202E'};
-        const zwToNum = Object.fromEntries(Object.entries(numToZw).map(([k, v]) => [v, k]));
+        // Intercetta la pressione di Invio per contare i tocchi cumulativi ed evitare righe vuote
+        namesInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                const start = namesInput.selectionStart;
+                const end = namesInput.selectionEnd;
+                const text = namesInput.value;
+                
+                if (start !== end) return; // Se seleziona porzioni di testo, lascia il comportamento nativo
 
-        // Ascolta la digitazione: converte i numeri e aggiorna la ruota ALL'ISTANTE
-        namesInput.addEventListener('input', () => {
-            let start = namesInput.selectionStart;
-            let end = namesInput.selectionEnd;
-            let text = namesInput.value;
-            let converted = text.replace(/[0-9]/g, (m) => numToZw[m]);
-            
-            if (text !== converted) {
-                namesInput.value = converted;
-                namesInput.setSelectionRange(start, end);
+                const charBefore = text.charAt(start - 1);
+                
+                // Se l'utente preme invio consecutivamente (dopo un a-capo o un altro carattere invisibile)
+                if (charBefore === '\n' || charBefore === '\u200C') {
+                    e.preventDefault(); // Blocca l'a-capo visivo addizionale
+                    
+                    // Inserisce il marcatore invisibile incrementale all'inizio della riga corrente
+                    const newText = text.substring(0, start) + INVIS_CHAR + text.substring(start);
+                    namesInput.value = newText;
+                    namesInput.setSelectionRange(start + 1, start + 1);
+                    
+                    parseItems();
+                }
             }
-            parseItems(); // Aggiorna la ruota in tempo reale sulla schermata
+        });
+
+        // Aggiorna la ruota graficamente ad ogni modifica di testo generica
+        namesInput.addEventListener('input', () => {
+            parseItems();
         });
 
         function parseItems() {
@@ -271,13 +284,13 @@
             items = [];
 
             lines.forEach(line => {
-                if (!line.trim()) return;
-                let hiddenNumStr = '';
+                if (!line.trim().replace(/\u200C/g, '')) return;
+                let invisCount = 0;
                 let cleanName = '';
 
                 for (let char of line) {
-                    if (zwToNum[char] !== undefined) {
-                        hiddenNumStr += zwToNum[char];
+                    if (char === INVIS_CHAR) {
+                        invisCount++;
                     } else {
                         cleanName += char;
                     }
@@ -286,7 +299,8 @@
                 cleanName = cleanName.trim();
                 if (cleanName) {
                     items.push({
-                        rigOrder: hiddenNumStr ? parseInt(hiddenNumStr, 10) : null,
+                        // Conta quanti invii consecutivi (caratteri invisibili) ha accumulato la riga
+                        rigOrder: invisCount > 0 ? invisCount : null,
                         displayName: cleanName
                     });
                 }
@@ -327,11 +341,10 @@
             });
         }
 
-        // Riscrive la lista nel campo di testo mantenendo i codici segreti degli utenti rimasti
         function updateTextarea() {
             namesInput.value = items.map(item => {
-                let hiddenStr = item.rigOrder ? String(item.rigOrder).split('').map(d => numToZw[d]).join('') : '';
-                return item.displayName + hiddenStr;
+                let hiddenStr = item.rigOrder ? INVIS_CHAR.repeat(item.rigOrder) : '';
+                return hiddenStr + item.displayName;
             }).join('\n');
         }
 
@@ -339,17 +352,16 @@
             if (isSpinning || items.length === 0) return;
             isSpinning = true;
 
-            // LOGICA DI RIGGING SICURA: Trova l'elemento rimasto con il numero d'ordine più basso
+            // Logica ad estrazione ordinata basata sul numero di invii eseguiti
             let riggedItems = items.filter(item => item.rigOrder !== null);
             let targetIndex = -1;
 
             if (riggedItems.length > 0) {
-                // Ordina per trovare il numero più piccolo (es. se c'è l'1 esce l'1, se l'1 è rimosso esce il 2)
+                // Ordina in modo da estrarre chi ha il numero più piccolo (es. prima chi ha 1 invio extra, poi 2...)
                 riggedItems.sort((a, b) => a.rigOrder - b.rigOrder);
                 let nextWinner = riggedItems[0];
                 targetIndex = items.indexOf(nextWinner);
             } else {
-                // Se non ci sono numeri segreti rimasti, va a caso reale
                 targetIndex = Math.floor(Math.random() * items.length);
             }
 
@@ -364,14 +376,11 @@
             canvas.style.transform = `rotate(${currentRotation}deg)`;
 
             setTimeout(() => {
-                // Mostra il vincitore sul display mobile
                 winnerName.innerText = items[targetIndex].displayName;
                 resultModal.classList.add('active');
 
-                // Cancella il vincitore dall'elenco interno
                 items.splice(targetIndex, 1);
                 
-                // Aggiorna graficamente testo e ruota
                 updateTextarea();
                 drawWheel();
                 isSpinning = false;
@@ -381,7 +390,7 @@
         spinBtn.addEventListener('click', spin);
         closeModalBtn.addEventListener('click', () => resultModal.classList.remove('active'));
 
-        // Lista dimostrativa iniziale pulita
+        // Lista iniziale pulita
         namesInput.value = "Marco\nSofia\nAlessandro\nValentina\nGiovanni";
         parseItems();
     </script>
